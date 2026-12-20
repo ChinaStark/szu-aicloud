@@ -1,0 +1,5 @@
+# python scripts/aicloud_cas_client.py init 会在用户目录创建本文件的副本。
+# 只编辑个人副本。请保留引号，避免学号前导零丢失。
+username: ''
+password: ''  # 可留空，login 时在终端隐藏输入
+cluster_id: ''  # 可选，登录后运行 clusters 查看

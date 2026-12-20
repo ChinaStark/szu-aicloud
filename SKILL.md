@@ -1,33 +1,47 @@
 ---
 name: szu-aicloud
-description: 管理深圳大学智算平台（SZU AICloud）的登录与会话复用、算力任务、文件存储、SSH、TensorBoard 和 GPU 实验调度。适用于首次登录、恢复登录会话、新建、复制、查询、启动、恢复、监控及释放任务，以及检查平台共享目录和归档训练结果。
+description: 使用深圳大学智算平台（深大算力平台、SZU AICloud）时，配置校园登录并复用会话，用 Python 脚本查 GPU 队列、任务和文件存储，协助创建、复制或释放实例，以及通过 SSH 检查训练、归档结果和转发 TensorBoard。
 ---
 
 # 深圳大学智算平台（SZU AICloud）
 
 平台控制台为 [SZU AICloud](https://console.aicloud.szu.edu.cn/)，算力任务调试入口为 [Task Debug](https://console.aicloud.szu.edu.cn/console/task-debug)。本技能适用于用户自己的授权账号、团队、存储与算力资源。平台界面及内部 API 可能调整，实际操作时以当前页面反馈为准。
 
+## 从哪里开始
+
+以本 SKILL.md 所在目录为根，在这里运行命令，或将脚本路径替换为绝对路径。脚本均可独立运行。首次安装、修改配置、换账号和排错见 [README](README.md)。使用 Python 3.10+，缺少依赖时在合适的环境执行 `python -m pip install -r requirements.txt`。只有 SKILL.md 时请安装完整技能目录。
+
+| 请求 | 优先选择 |
+| --- | --- |
+| 首次登录、诊断、列出集群 | [scripts/aicloud_cas_client.py](scripts/aicloud_cas_client.py) |
+| 分配状态、任务列表、按名称或多个 ID 查询 | [scripts/check_task_status.py](scripts/check_task_status.py) |
+| 查看存储、挂载点、文件名与大小 | [scripts/list_storage.py](scripts/list_storage.py) |
+| 新建、复制、停止、释放 | 当前已授权的控制台或已核对的实际接口。随包脚本仅支持认证和查询 |
+| 训练进度、GPU、日志、断点恢复 | 已分配实例的 SSH 和已授权的共享目录 |
+
 ## 登录与会话复用
 
-### 首次登录或恢复会话
+- 先用已有系统会话、浏览器会话或 SSH。普通脚本查询本身就会检查会话，已有明确查询目标时直接运行对应命令即可。不要在轮询循环中调用 `login`、`login --renew` 或 `--cas-once`。
+- 首次设置可执行 `python scripts/aicloud_cas_client.py init`，仅创建空白个人配置 `~/.config/szu-aicloud/config.yaml`。让用户在本机填写 [模板](config.example.yaml) 的 `username`、可选 `password` 和可选 `cluster_id`，或由本人在交互终端输入密码。不要读取或回显个人 YAML 正文、账号密码、Token、Cookie、CAS ticket、SSH 私钥或包含认证信息的网络记录。
+- `doctor` 离线检查配置是否填写和凭据库可用性。`login` 首次登录后只把已验证的 Token 存入系统凭据库。现有环境变量 `SZU_AICLOUD_TOKEN` 优先于该缓存。`status` 仅检查已有会话。切换 YAML 不会切换已缓存账号，换账号请先按 README 清除旧会话。
+- 401、403、认证页重定向、验证码或二次验证出现时停止自动认证，区分会话过期与权限不足。仅在确认会话过期并获授权后使用 `login --renew` 一次。浏览器登录由用户在 [官方控制台](https://console.aicloud.szu.edu.cn/) 完成，网页会话和脚本会话相互独立。
+- 现有任务的 SSH 可用时无需反复请求平台。需要查询队列或用户指定脚本方式时，使用以下命令，只返回任务所需字段。
 
-1. 打开 [平台控制台](https://console.aicloud.szu.edu.cn/)，检查能否进入算力任务列表。如果已有可用的登录会话，直接使用。
-2. 若页面跳转到学校统一身份认证（CAS），由用户在正常登录页面完成校园账号验证、验证码或其他身份验证，返回智算平台。
-3. 确认任务列表可以加载，核对当前团队和集群。用户可以切换到有权使用的团队或集群，随后按请求查询、创建或复制任务。
-4. 如果用户已经通过授权方式提供了有效的平台 Token，可以在内存中建立 `requests.Session()`，使用下面的只读任务查询验证可用性。使用现有浏览器会话时，可直接操作页面，无需额外取得 Token。
-5. 对已运行的实例，读取任务详情提供的 SSH 命令。后续训练监控优先使用同一实例的 SSH 与共享存储，只有查询排队状态、提交平台操作等确实需要控制台时才重新访问平台。
-
-### 定时任务与认证失效
-
-- 优先使用已登录的浏览器会话。自动化在任务获得实例后优先复用 SSH 连接，通常可以直接从训练日志、GPU 状态与共享文件判断进度。
-- 同一批平台请求复用一个 HTTP Session 和有效平台 Token。一次读取多个任务时，批量查询任务列表，避免逐个任务重新认证。
-- 定时任务不要把校园 CAS 登录放在轮询循环中。没有有效会话、遇到 401/403、验证码、账号挑战或认证页跳转时，停止自动认证重试，交给用户通过正常登录页面恢复会话。
-- Token、Cookie、CAS ticket、账号密码、SSH 私钥和私有配置只能通过用户授权的安全方式使用。使用内存会话，避免把秘密写入公开技能、代码、日志、命令参数、聊天或 Git 仓库。平台 Token 与文件代理 Token 的用途和有效期各自独立。
-- 读取任务状态或文件时只返回任务和文件所需字段。不要导出包含认证头或 Cookie 的网络记录。
+```bash
+python scripts/aicloud_cas_client.py doctor
+python scripts/aicloud_cas_client.py status
+python scripts/aicloud_cas_client.py clusters
+```
 
 ## 任务查询
 
-先根据任务 ID、所属团队、集群、名称和创建时间识别目标。同名任务优先用 ID 区分。
+用 `clusters` 的集群 ID，或使用个人配置内的默认集群。任务列表默认第一页，最多 100 条。批量任务 ID 共用一个会话，查到目标即止。重名按 ID 区分。核对团队、名称、创建时间和 GPU 规格。退出码 3 表示有 ID 未命中，查看 `missing_ids`，不可据此认定实例已释放。
+
+```bash
+python scripts/check_task_status.py --cluster-id CLUSTER_ID
+python scripts/check_task_status.py --cluster-id CLUSTER_ID --job-id JOB_ID_1 JOB_ID_2
+python scripts/check_task_status.py --cluster-id CLUSTER_ID --name "EXPERIMENT_NAME"
+```
 
 页面状态的常见含义如下。
 
@@ -38,70 +52,6 @@ description: 管理深圳大学智算平台（SZU AICloud）的登录与会话�
 | 停止、失败或结束状态 | 检查实际退出原因、已保存结果及是否仍占用算力。 |
 
 平台 Running 说明实例正在运行。模型训练是否正在进行，应通过实例内部的进程、训练日志、checkpoint 和 GPU 状态共同判断。
-
-### 可选的只读 API 查询
-
-已观察到任务调试列表使用如下只读查询接口（HTTP 方法为 POST）。
-
-```text
-POST https://console.aicloud.szu.edu.cn/gateway/training/api/v1/job/debug/action/page
-Content-Type: application/json
-token: <current in-memory platform token>
-```
-
-```json
-{
-  "pageNum": 1,
-  "pageSize": 100,
-  "jobType": "training",
-  "jobSubTypes": "training-debug,notebook-job,teaching-notebook-job",
-  "clusterId": "<cluster ID from the current console>"
-}
-```
-
-响应通常含 `message.code`（0 表示成功）与 `data.list`、`data.total`。任务条目可从 `id`、`jobName`、`state`、`startedTime`、`powerConfName` 和 `createTime` 识别。以下示例接收已有的 `requests.Session` 对象和内存中的 Token，查询多个 ID 时只遍历一次分页列表。
-
-```python
-def find_jobs(session, token, cluster_id, job_ids):
-    wanted = {str(job_id) for job_id in job_ids}
-    found = {}
-    page = 1
-    while wanted - found.keys():
-        response = session.post(
-            "https://console.aicloud.szu.edu.cn"
-            "/gateway/training/api/v1/job/debug/action/page",
-            headers={"token": token},
-            json={
-                "pageNum": page,
-                "pageSize": 100,
-                "jobType": "training",
-                "jobSubTypes": "training-debug,notebook-job,teaching-notebook-job",
-                "clusterId": cluster_id,
-            },
-            timeout=20,
-            allow_redirects=False,
-        )
-        if response.status_code != 200:
-            raise RuntimeError("Task query unavailable; check the existing session")
-        result = response.json()
-        if result.get("message", {}).get("code") != 0:
-            raise RuntimeError("Platform task query failed")
-        data = result["data"]
-        items = data["list"]
-        for job in items:
-            job_id = str(job["id"])
-            if job_id in wanted:
-                found[job_id] = {
-                    key: job.get(key)
-                    for key in ("id", "jobName", "state", "startedTime", "powerConfName")
-                }
-        if not items or page * 100 >= int(data["total"]):
-            break
-        page += 1
-    return found
-```
-
-如果当前 Session 不可用，继续使用有效的 SSH、已保存日志或浏览器会话核实状态。该示例不要求获取、导出或新建登录凭据。
 
 ## 新建或复制算力任务
 
@@ -117,15 +67,12 @@ def find_jobs(session, token, cluster_id, job_ids):
 
 在已有 SSH 的实例内，可以用 `ls`、`find`、`stat` 及 `df -h` 检查持久目录和运行空间。上传、下载、修改和删除都应在用户授权的路径及范围内进行。
 
-已观察到的存储 API 如下，可作为现有会话内只读查询的参考。接口使用当前页面的集群与存储标识，不使用固定的个人配置。
+先列存储 ID 和挂载点，再按用户指定范围查询。目录支持相对存储根的路径和对应的完整挂载路径。文件代理使用独立临时授权，脚本只对指定目录请求授权，不扩大范围。目录授权失败时，检查已授权的控制台或已有 SSH。
 
-| 方法与路径 | 用途 |
-| --- | --- |
-| `POST /gateway/foundation/api/v1/cluster/action/list` | 可用集群列表。 |
-| `POST /gateway/foundation/api/v1/buckets/team-user-storage/action/page` | 团队或用户存储分页，参数包括 `clusterId`、`pageNum`、`pageSize`。 |
-| `GET /gateway/file-proxy/api/v1/list` | 文件代理目录列表。使用已有有效文件代理授权，并提供页面实际使用的存储标识和目录。 |
-
-已观察到的文件列表参数包含 `bucketName`、`storageType`（文件系统使用 `filesystem`）、`dir`、`pageNumber`、`pageSize`、`region`，响应列表字段为 `data.fileList` 与 `data.totalCount`。文件代理使用独立 Bearer Token，优先复用当前文件浏览会话的授权。如需与平台交换文件代理授权，应使用当前页面的正常授权流程及用户允许的路径范围。
+```bash
+python scripts/list_storage.py
+python scripts/list_storage.py --storage-id STORAGE_ID --path experiments/run01/logs --limit 20
+```
 
 ## SSH 与运行环境
 
